@@ -18,6 +18,8 @@ export class MetricsService implements OnModuleInit {
   private errorRate: client.Counter<string>;
   private sorobanRpcFailoverTotal: client.Counter<string>;
   private sorobanRpcActiveEndpoint: client.Gauge<string>;
+  private sorobanSimulationDuration: client.Histogram<string>;
+  private sorobanRestoreRequiredTotal: client.Counter<string>;
   private sorobanIndexerUnknownSchemaVersion: client.Counter<string>;
   private parityCheckResults: client.Gauge<string>;
   private shadowTrafficRequests: client.Counter<string>;
@@ -121,6 +123,19 @@ export class MetricsService implements OnModuleInit {
         help: "Duration of external API calls in seconds",
         labelNames: ["service", "operation"],
         buckets: [0.1, 0.5, 1, 2, 5, 10, 30],
+      });
+
+      this.sorobanSimulationDuration = new client.Histogram({
+        name: "quickex_soroban_simulation_duration_seconds",
+        help: "Latency of Soroban RPC simulateTransaction calls in seconds",
+        labelNames: ["operation", "outcome"],
+        buckets: [0.1, 0.25, 0.5, 1, 2, 5, 10],
+      });
+
+      this.sorobanRestoreRequiredTotal = new client.Counter({
+        name: "quickex_soroban_restore_required_total",
+        help: "Simulations that returned a restorePreamble (RESTORE_REQUIRED)",
+        labelNames: ["operation"],
       });
 
       this.errorRate = new client.Counter({
@@ -265,6 +280,8 @@ export class MetricsService implements OnModuleInit {
       this.register.registerMetric(this.webhookDeliverySuccessRate);
       this.register.registerMetric(this.webhookDlqSize);
       this.register.registerMetric(this.externalCallDuration);
+      this.register.registerMetric(this.sorobanSimulationDuration);
+      this.register.registerMetric(this.sorobanRestoreRequiredTotal);
       this.register.registerMetric(this.errorRate);
       this.register.registerMetric(this.sorobanRpcFailoverTotal);
       this.register.registerMetric(this.sorobanRpcActiveEndpoint);
@@ -518,6 +535,24 @@ export class MetricsService implements OnModuleInit {
 
     try {
       this.externalCallDuration.labels(service, operation).observe(duration);
+    } catch (error) {}
+  }
+
+  recordSorobanSimulation(operation: string, outcome: string, durationSeconds: number) {
+    if (!this.initialized || !this.sorobanSimulationDuration) {
+      return;
+    }
+    try {
+      this.sorobanSimulationDuration.labels(operation, outcome).observe(durationSeconds);
+    } catch (error) {}
+  }
+
+  recordSorobanRestoreRequired(operation: string) {
+    if (!this.initialized || !this.sorobanRestoreRequiredTotal) {
+      return;
+    }
+    try {
+      this.sorobanRestoreRequiredTotal.labels(operation).inc();
     } catch (error) {}
   }
 
