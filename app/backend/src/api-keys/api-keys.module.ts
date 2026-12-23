@@ -3,10 +3,10 @@ import { ApiKeysController } from './api-keys.controller';
 import { ApiKeysService } from './api-keys.service';
 import { ApiKeysRepository } from './api-keys.repository';
 import { SupabaseModule } from '../supabase/supabase.module';
-import { AbuseSignalsModule } from '../abuse-signals/abuse-signal.module';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
-  imports: [SupabaseModule, AbuseSignalsModule],
+  imports: [SupabaseModule, AuditModule],
   controllers: [ApiKeysController],
   providers: [ApiKeysService, ApiKeysRepository],
   exports: [ApiKeysService],

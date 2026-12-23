@@ -1,8 +1,9 @@
-import { Controller, Get, Query, Req, Res, Sse, UseGuards, UseInterceptors } from '@nestjs/common';
+import { ETag } from '../common/interceptors/etag.interceptor';
+import { Controller, Get, Query, Req, Res, Sse, UseGuards } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { ApiKeyGuard } from '../auth/guards/api-key.guard';
-import { DbQueryBudgetInterceptor } from '../supabase/db-query-budget.interceptor';
+import { RateLimitTier } from '../auth/decorators/rate-limit-group.decorator';
 import { AnalyticsService } from './analytics.service';
 import { AnalyticsEventsService } from './analytics-events.service';
 import {
@@ -11,6 +12,7 @@ import {
   TimeSeriesQueryDto,
   ReportFormat,
 } from './dto/analytics-query.dto';
+import { DashboardSummaryQueryDto } from './dto/dashboard-summary.dto';
 
 @ApiTags('analytics')
 @UseGuards(ApiKeyGuard)
@@ -29,6 +31,8 @@ export class AnalyticsController {
   }
 
   @Get('report')
+  @ETag({ visibility: 'private' })
+  @RateLimitTier('public-read')
   @ApiOperation({
     summary: 'Fetch dashboard analytics report (summary, asset distribution, and time-series)',
   })
@@ -58,6 +62,8 @@ export class AnalyticsController {
   }
 
   @Get('time-series')
+  @ETag({ visibility: 'private' })
+  @RateLimitTier('public-read')
   @ApiOperation({
     summary: 'Fetch only time-series analytics for chart rendering (daily/weekly/monthly)',
   })
@@ -78,6 +84,8 @@ export class AnalyticsController {
   }
 
   @Get('assets')
+  @ETag({ visibility: 'private' })
+  @RateLimitTier('public-read')
   @ApiOperation({
     summary: 'Fetch asset distribution for payment history',
   })
@@ -97,6 +105,7 @@ export class AnalyticsController {
   }
 
   @Get('export')
+  @RateLimitTier('export')
   @ApiOperation({
     summary: 'Export analytics report in CSV or PDF for tax/accounting',
   })
@@ -137,5 +146,22 @@ export class AnalyticsController {
     res.header('Content-Type', 'text/csv');
     res.attachment(filename);
     return res.send(csv);
+  }
+
+  @Get('dashboard-summary')
+  @ETag({ visibility: 'private' })
+  @RateLimitTier('public-read')
+  @ApiOperation({
+    summary: 'Fetch compact dashboard summary metrics for header cards',
+  })
+  @ApiResponse({ status: 200, description: 'Dashboard summary generated' })
+  async getDashboardSummary(@Req() req: Request, @Query() query: DashboardSummaryQueryDto) {
+    return this.analyticsService.getDashboardSummary(
+      query.publicKey,
+      query.timeRange,
+      query.startDate,
+      query.endDate,
+      req.organizationContext?.organizationId,
+    );
   }
 }
