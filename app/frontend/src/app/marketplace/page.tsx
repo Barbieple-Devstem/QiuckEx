@@ -92,6 +92,7 @@ function MarketplacePageContent() {
   const [error, setError] = useState<string | null>(null);
 
   const { watchlist, isInWatchlist, toggleWatchlist } = useWatchlist();
+  const { isConnected, connectionState, lastUpdate, subscribeToListing, unsubscribeFromListing, onBidUpdate } = useRealtimeUpdates();
   const {
     isConnected,
     lastUpdate,
@@ -351,6 +352,19 @@ function MarketplacePageContent() {
           <div className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
               <span
+                className={`w-2 h-2 rounded-full ${isConnected ? 'bg-green-400 animate-pulse' : connectionState === 'connecting' || connectionState === 'reconnecting' ? 'bg-amber-400 animate-pulse' : 'bg-red-400'}`}
+              />
+              <span
+                role="status"
+                aria-live="polite"
+                className="text-subtle font-bold"
+              >
+                {connectionState === 'live' && 'Live Updates Active'}
+                {connectionState === 'connecting' && 'Connecting to live updates...'}
+                {connectionState === 'reconnecting' && 'Reconnecting to live updates...'}
+                {connectionState === 'paused' && 'Live updates paused (tab hidden)'}
+                {connectionState === 'unavailable' && 'Live updates unavailable in this browser'}
+                {connectionState === 'idle' && 'No live updates'}
                 className={`w-2 h-2 rounded-full ${isConnected ? "bg-green-400 animate-pulse" : "bg-red-400"}`}
               />
               <span className="text-subtle font-bold">
