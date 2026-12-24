@@ -41,7 +41,11 @@ export class ApiKeyGuard implements CanActivate {
       return true; // public access allowed
     }
 
-    const result = await this.apiKeysService.validateKey(rawKey);
+    const clientContext = {
+      ipAddress: request.ip ?? request.socket?.remoteAddress,
+      userAgent: request.headers["user-agent"],
+    };
+    const result = await this.apiKeysService.validateKey(rawKey, clientContext);
 
     if (!result) {
       throw new UnauthorizedException({

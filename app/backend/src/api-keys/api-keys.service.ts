@@ -2,8 +2,9 @@ import {
   Injectable,
   NotFoundException,
   Logger,
+  Optional,
 } from '@nestjs/common';
-import * as crypto from 'crypto';
+import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { ApiKeysRepository } from './api-keys.repository';
 import { CreateApiKeyDto } from './dto/create-api-key.dto';
@@ -17,10 +18,23 @@ import { decodeCursor, clampLimit } from '../common/pagination/cursor.util';
 import { PaginationMetaDto } from '../dto/pagination/pagination.dto';
 import { AppConfigService } from '../config/app-config.service';
 import { AuditService } from '../audit/audit.service';
+import { AbuseSignalService } from '../abuse-signals/abuse-signal.service';
+import {
+  KeyEnvironment,
+  LEGACY_PREFIX_LENGTH,
+  generateRawKey,
+  hashKeySecret,
+  isScryptHash,
+  keyEnvironmentForNetwork,
+  matchesScryptHash,
+  parseKeyEnvironment,
+  publicPrefixOf,
+} from './api-key-crypto';
+import { ApiKeyAbuseMonitor, KeyAbuseObservation } from './api-key-abuse.monitor';
 
 const BCRYPT_ROUNDS = 10;
 const DEFAULT_QUOTA = 10_000;
-const KEY_PREFIX_LENGTH = 8; // chars used for prefix display / lookup
+const KEY_OVERLAP_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 const AUDIT_ACTION_SCOPE_UPDATE = 'api_key.scopes.update';
 
@@ -32,6 +46,9 @@ export interface UpdateScopesContext {
 @Injectable()
 export class ApiKeysService {
   private readonly logger = new Logger(ApiKeysService.name);
+
+  private readonly keyEnvironment: KeyEnvironment;
+  private readonly abuseMonitor: ApiKeyAbuseMonitor;
 
   constructor(
     private readonly repo: ApiKeysRepository,
@@ -128,9 +145,9 @@ export class ApiKeysService {
     const record = await this.repo.findById(id);
     if (!record) throw new NotFoundException('API key not found');
 
-    const rawKey = this.generateRawKey();
-    const prefix = rawKey.slice(0, KEY_PREFIX_LENGTH + 3);
-    const hash = await bcrypt.hash(rawKey, BCRYPT_ROUNDS);
+    const rawKey = generateRawKey(this.keyEnvironment);
+    const prefix = publicPrefixOf(rawKey);
+    const hash = await hashKeySecret(rawKey);
 
     const updated = await this.repo.updateKey(id, {
       key_hash: hash,
@@ -158,9 +175,9 @@ export class ApiKeysService {
     const record = await this.repo.findById(id);
     if (!record) throw new NotFoundException('API key not found');
 
-    const rawKey = this.generateRawKey();
-    const prefix = rawKey.slice(0, KEY_PREFIX_LENGTH + 3);
-    const hash = await bcrypt.hash(rawKey, BCRYPT_ROUNDS);
+    const rawKey = generateRawKey(this.keyEnvironment);
+    const prefix = publicPrefixOf(rawKey);
+    const hash = await hashKeySecret(rawKey);
 
     const updated = await this.repo.emergencyUpdateKey(id, {
       key_hash: hash,
@@ -278,8 +295,13 @@ export class ApiKeysService {
   // Guard-facing: validate an incoming raw key and return its record
   // ---------------------------------------------------------------------------
 
+  /**
+   * Resolves a raw key to its record. Keys issued for another network (qx_test_ on
+   * mainnet, qx_live_ on testnet) are rejected before any database lookup.
+   */
   async validateKey(
     rawKey: string,
+    context: { ipAddress?: string; userAgent?: string } = {},
   ): Promise<{ record: ApiKeyRecord; hasScope: (s: ApiKeyScope) => boolean } | null> {
     const prefix = rawKey.slice(0, KEY_PREFIX_LENGTH + 3);
     const candidates = await this.repo.findByPrefix(prefix);
@@ -287,7 +309,7 @@ export class ApiKeysService {
     const overlapMs = overlapHours * 60 * 60 * 1000;
 
     for (const record of candidates) {
-      const isCurrentMatch = await bcrypt.compare(rawKey, record.key_hash);
+      const isCurrentMatch = await this.verifySecret(rawKey, record.key_hash);
       let isOldMatch = false;
 
       if (!isCurrentMatch && record.key_hash_old && record.rotated_at) {
@@ -307,6 +329,12 @@ export class ApiKeysService {
             this.logger.warn(`Failed to increment usage for ${record.id}: ${err}`),
           );
 
+        this.abuseMonitor.recordRequest(
+          record.id,
+          context.ipAddress ?? 'unknown',
+          context.userAgent ?? 'unknown',
+        );
+
         return {
           record,
           hasScope: (scope: ApiKeyScope) => record.scopes.includes(scope),
@@ -315,6 +343,43 @@ export class ApiKeysService {
     }
 
     return null;
+  }
+
+  /** Called by the guard when a valid key is denied a scope (HTTP 403). */
+  recordScopeDenial(keyId: string, context: { ipAddress?: string; userAgent?: string } = {}): void {
+    this.abuseMonitor.recordScopeDenial(
+      keyId,
+      context.ipAddress ?? 'unknown',
+      context.userAgent ?? 'unknown',
+    );
+  }
+
+  /** Indexed lookup on the public prefix; legacy keys fall back to their 11-char prefix. */
+  private async findCandidates(rawKey: string): Promise<ApiKeyRecord[]> {
+    const current = await this.repo.findByPrefix(publicPrefixOf(rawKey));
+    if (current.length > 0) return current;
+    return this.repo.findByPrefix(publicPrefixOf(rawKey, LEGACY_PREFIX_LENGTH));
+  }
+
+  /** Constant-time for scrypt digests; legacy bcrypt hashes are still accepted. */
+  private async verifySecret(rawKey: string, storedHash: string): Promise<boolean> {
+    if (isScryptHash(storedHash)) return matchesScryptHash(rawKey, storedHash);
+    return bcrypt.compare(rawKey, storedHash);
+  }
+
+  private emitAbuseSignal(observation: KeyAbuseObservation): void {
+    this.logger.warn(
+      `API key abuse signal: key=${observation.keyId} reason=${observation.reason}`,
+    );
+    if (!this.abuseSignals) return;
+    this.abuseSignals
+      .recordSignal({
+        ipAddress: observation.ipAddress,
+        userAgent: observation.userAgent,
+        actionType: 'api_key',
+        actionOutcome: 'error',
+      })
+      .catch((err) => this.logger.warn(`Failed to record API key abuse signal: ${err}`));
   }
 
   // ---------------------------------------------------------------------------
@@ -340,11 +405,6 @@ export class ApiKeysService {
   // ---------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------
-
-  private generateRawKey(): string {
-    const bytes = crypto.randomBytes(24).toString('hex');
-    return `qx_live_${bytes}`;
-  }
 
   private toPublic(record: ApiKeyRecord): ApiKeyPublic {
     return {

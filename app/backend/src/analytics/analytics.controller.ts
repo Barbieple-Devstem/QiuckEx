@@ -16,6 +16,7 @@ import { DashboardSummaryQueryDto } from './dto/dashboard-summary.dto';
 
 @ApiTags('analytics')
 @UseGuards(ApiKeyGuard)
+@UseInterceptors(new DbQueryBudgetInterceptor('analytics', 'analytics'))
 @Controller('analytics')
 export class AnalyticsController {
   constructor(

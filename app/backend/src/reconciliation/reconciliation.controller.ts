@@ -11,8 +11,10 @@ import {
   Post,
   Query,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { DbQueryBudgetInterceptor } from '../supabase/db-query-budget.interceptor';
 
 import { ReconciliationWorkerService } from './reconciliation-worker.service';
 import { ReconciliationService } from './reconciliation.service';
@@ -47,6 +49,7 @@ import {
  * docs/INDEXER-LAG-GUARD-ROUTES.md.
  */
 @ApiTags('reconciliation')
+@UseInterceptors(new DbQueryBudgetInterceptor('reconciliation', 'reconciliation'))
 @Controller('reconciliation')
 @UseGuards(ApiKeyGuard)
 @RequireApiKey()
