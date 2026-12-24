@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useId, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getQuickexApiBase } from "@/lib/api";
+import { useProfileSearch, PublicProfile } from "@/hooks/useDiscoveryProfiles";
 
 export interface SearchResult {
   username: string;
@@ -45,6 +46,7 @@ export function SearchBar() {
   const [activeIndex, setActiveIndex] = useState(-1);
   const [retryNonce, setRetryNonce] = useState(0);
   const router = useRouter();
+  const { isLoading, results, error } = useProfileSearch(query);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
 
@@ -225,6 +227,8 @@ export function SearchBar() {
                 Retry
               </button>
             </div>
+          ) : error ? (
+            <div className="p-8 text-center text-sm text-warning">{error}</div>
           ) : results.length > 0 ? (
             <div className="flex flex-col py-2">
               <div className="px-4 py-2 text-xs font-semibold text-subtle uppercase tracking-wider mb-1" aria-hidden="true">
@@ -260,6 +264,22 @@ export function SearchBar() {
                   );
                 })}
               </ul>
+              {results.map((user: PublicProfile) => (
+                <Link 
+                  key={user.id} 
+                  href={`/profile/${user.username}`} 
+                  className="flex items-center gap-4 px-4 py-2 hover:bg-surface transition group"
+                  onClick={() => setIsOpen(false)}
+                >
+                  <div className="w-10 h-10 rounded-full bg-indigo-500/15 flex items-center justify-center font-bold text-sm shadow-inner text-indigo-300">
+                    {user.username.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="flex-1 flex flex-col items-start overflow-hidden">
+                    <span className="text-sm font-semibold text-foreground group-hover:text-indigo-400 transition-colors truncate">@{user.username}</span>
+                    <span className="text-xs text-subtle truncate">@{user.username}</span>
+                  </div>
+                </Link>
+              ))}
             </div>
           ) : (
             <div className="p-8 text-center text-sm text-subtle flex flex-col items-center gap-3">

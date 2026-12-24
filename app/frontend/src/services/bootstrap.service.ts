@@ -1,5 +1,6 @@
 import { BootstrapConfig, FALLBACK_BOOTSTRAP_CONFIG } from '../config/bootstrap.config';
 import { getApiBaseUrl } from '@/lib/env';
+import { logWarning } from "@/lib/logger";
 
 export const fetchBootstrapConfig = async (): Promise<BootstrapConfig> => {
   let baseUrl: string;
@@ -32,7 +33,7 @@ export const fetchBootstrapConfig = async (): Promise<BootstrapConfig> => {
       backendMetadata: { ...FALLBACK_BOOTSTRAP_CONFIG.backendMetadata, ...data.backendMetadata },
     };
   } catch (error) {
-    console.warn('Failed to load backend bootstrap. Using fallback configuration.', error);
+    logWarning('Failed to load backend bootstrap. Using fallback configuration.', error);
     return FALLBACK_BOOTSTRAP_CONFIG;
   }
 };
